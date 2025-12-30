@@ -5,6 +5,7 @@ import { PointerLockControls } from 'three/examples/jsm/controls/PointerLockCont
 import { BlockType, InventoryItem, ChatMessage } from '../types';
 import HUD from './HUD';
 import Chat from './Chat';
+import MobileControls from './MobileControls';
 import { getAIChatResponse } from '../services/geminiService';
 
 interface WorldViewProps {
@@ -33,6 +34,10 @@ const WorldView: React.FC<WorldViewProps> = ({ user, roomId, onLeave }) => {
   const otherPlayersRef = useRef<Map<string, THREE.Group>>(new Map());
   const channelRef = useRef<BroadcastChannel | null>(null);
   
+  // Mobile Control State
+  const joystickRef = useRef({ x: 0, y: 0 });
+  const [isTouchDevice, setIsTouchDevice] = useState(false);
+
   const [activeSlot, setActiveSlot] = useState(0);
   const [isLocked, setIsLocked] = useState(false);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -47,7 +52,7 @@ const WorldView: React.FC<WorldViewProps> = ({ user, roomId, onLeave }) => {
       text,
       isAI
     };
-    setMessages(prev => [...prev.slice(-10), newMessage]);
+    setMessages(prev => [...prev.slice(-12), newMessage]);
   };
 
   const handleSendMessage = (text: string) => {
@@ -62,17 +67,74 @@ const WorldView: React.FC<WorldViewProps> = ({ user, roomId, onLeave }) => {
     }
   };
 
+  const handleAction = (type: 'break' | 'place') => {
+    if (!sceneRef.current || !cameraRef.current) return;
+    
+    const raycaster = new THREE.Raycaster();
+    raycaster.setFromCamera(new THREE.Vector2(0,0), cameraRef.current);
+    const intersects = raycaster.intersectObjects(sceneRef.current.children);
+    const valid = intersects.filter(i => !i.object.parent?.name && i.object.type === 'Mesh');
+
+    if (valid.length > 0) {
+      const intersect = valid[0];
+      if (type === 'break') {
+        removeBlock(intersect.object.position);
+      } else {
+        const pos = intersect.object.position.clone().add(intersect.face!.normal);
+        createBlock([pos.x, pos.y, pos.z], inventoryKeys[activeSlot]);
+      }
+    }
+  };
+
+  const removeBlock = (pos: THREE.Vector3, silent = false) => {
+    const key = `${Math.floor(pos.x)},${Math.floor(pos.y)},${Math.floor(pos.z)}`;
+    const block = blocksMapRef.current.get(key);
+    if (block && sceneRef.current) {
+      sceneRef.current.remove(block);
+      blocksMapRef.current.delete(key);
+      if (!silent) {
+        channelRef.current?.postMessage({ 
+          type: 'BLOCK_BREAK', 
+          pos: [block.position.x, block.position.y, block.position.z] 
+        });
+      }
+    }
+  };
+
+  const createBlock = (pos: [number, number, number], type: BlockType, silent = false) => {
+    const key = `${Math.floor(pos[0])},${Math.floor(pos[1])},${Math.floor(pos[2])}`;
+    if (blocksMapRef.current.has(key)) return;
+
+    const material = new THREE.MeshLambertMaterial({ color: BLOCKS[type].color });
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), material);
+    mesh.position.set(Math.floor(pos[0]), Math.floor(pos[1]), Math.floor(pos[2]));
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    if (sceneRef.current) sceneRef.current.add(mesh);
+    blocksMapRef.current.set(key, mesh);
+
+    if (!silent) {
+      channelRef.current?.postMessage({ 
+        type: 'BLOCK_PLACE', 
+        pos: [mesh.position.x, mesh.position.y, mesh.position.z], 
+        blockType: type 
+      });
+    }
+  };
+
   useEffect(() => {
+    setIsTouchDevice('ontouchstart' in window || navigator.maxTouchPoints > 0);
+    
     if (!containerRef.current) return;
 
-    // SCENE
+    // SCENE SETUP
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(0x74ccf4);
-    scene.fog = new THREE.Fog(0x74ccf4, 10, 80);
+    scene.fog = new THREE.Fog(0x74ccf4, 15, 70);
     sceneRef.current = scene;
 
     const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
-    camera.position.set(0, 10, 10);
+    camera.position.set(5, 5, 5);
     cameraRef.current = camera;
 
     const renderer = new THREE.WebGLRenderer({ antialias: false });
@@ -87,61 +149,47 @@ const WorldView: React.FC<WorldViewProps> = ({ user, roomId, onLeave }) => {
     controls.addEventListener('lock', () => setIsLocked(true));
     controls.addEventListener('unlock', () => setIsLocked(false));
 
-    scene.add(new THREE.AmbientLight(0xffffff, 0.6));
-    const sun = new THREE.DirectionalLight(0xffffff, 0.9);
-    sun.position.set(20, 50, 20);
+    scene.add(new THREE.AmbientLight(0xffffff, 0.7));
+    const sun = new THREE.DirectionalLight(0xffffff, 1.0);
+    sun.position.set(20, 100, 20);
     sun.castShadow = true;
     scene.add(sun);
 
-    const blockGeo = new THREE.BoxGeometry(1, 1, 1);
-    
-    const createBlock = (pos: [number, number, number], type: BlockType, silent = false) => {
-      const key = `${Math.floor(pos[0])},${Math.floor(pos[1])},${Math.floor(pos[2])}`;
-      if (blocksMapRef.current.has(key)) return;
-
-      const material = new THREE.MeshLambertMaterial({ color: BLOCKS[type].color });
-      const mesh = new THREE.Mesh(blockGeo, material);
-      mesh.position.set(Math.floor(pos[0]), Math.floor(pos[1]), Math.floor(pos[2]));
-      mesh.castShadow = true;
-      mesh.receiveShadow = true;
-      scene.add(mesh);
-      blocksMapRef.current.set(key, mesh);
-
-      if (!silent) {
-        channelRef.current?.postMessage({ type: 'BLOCK_PLACE', pos: [mesh.position.x, mesh.position.y, mesh.position.z], blockType: type });
-      }
+    // NAME TAG HELPER
+    const createNameTag = (text: string) => {
+      const canvas = document.createElement('canvas');
+      const context = canvas.getContext('2d');
+      if (!context) return new THREE.Sprite();
+      canvas.width = 256; canvas.height = 64;
+      context.fillStyle = 'rgba(0,0,0,0.5)';
+      context.fillRect(0, 0, 256, 64);
+      context.font = 'bold 32px monospace';
+      context.fillStyle = 'white';
+      context.textAlign = 'center';
+      context.fillText(text, 128, 44);
+      const texture = new THREE.CanvasTexture(canvas);
+      const spriteMaterial = new THREE.SpriteMaterial({ map: texture });
+      const sprite = new THREE.Sprite(spriteMaterial);
+      sprite.scale.set(1.5, 0.4, 1);
+      sprite.position.y = 1.8;
+      return sprite;
     };
 
-    const removeBlock = (pos: THREE.Vector3, silent = false) => {
-      const key = `${Math.floor(pos.x)},${Math.floor(pos.y)},${Math.floor(pos.z)}`;
-      const block = blocksMapRef.current.get(key);
-      if (block) {
-        scene.remove(block);
-        blocksMapRef.current.delete(key);
-        if (!silent) {
-          channelRef.current?.postMessage({ type: 'BLOCK_BREAK', pos: [block.position.x, block.position.y, block.position.z] });
-        }
-      }
-    };
-
-    // MULTIPLAYER AVATAR
+    // PLAYER AVATAR CREATION
     const createPlayerAvatar = (name: string) => {
       const group = new THREE.Group();
-      group.name = name;
-      
-      const body = new THREE.Mesh(new THREE.BoxGeometry(0.6, 1, 0.4), new THREE.MeshLambertMaterial({ color: 0x3366ff }));
-      body.position.y = 0.5;
-      group.add(body);
-      
+      group.add(new THREE.Mesh(new THREE.BoxGeometry(0.6, 1.2, 0.4), new THREE.MeshLambertMaterial({ color: 0x3366ff })));
+      group.children[0].position.y = 0.6;
       const head = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.5, 0.5), new THREE.MeshLambertMaterial({ color: 0xffcc99 }));
-      head.position.y = 1.25;
+      head.position.y = 1.45;
       group.add(head);
-
+      group.add(createNameTag(name));
       scene.add(group);
       return group;
     };
 
-    const channel = new BroadcastChannel(`blockkkkky_v2_${roomId}`);
+    // MULTIPLAYER SYNC
+    const channel = new BroadcastChannel(`blockkkkky_v3_${roomId}`);
     channelRef.current = channel;
 
     channel.onmessage = (event) => {
@@ -154,37 +202,50 @@ const WorldView: React.FC<WorldViewProps> = ({ user, roomId, onLeave }) => {
             p = createPlayerAvatar(data.user);
             otherPlayersRef.current.set(data.user, p);
             setPlayerCount(otherPlayersRef.current.size + 1);
-            addMessage("System", `${data.user} joined the world.`, false);
+            addMessage("System", `${data.user} entered the seed.`, false);
           }
           p.position.set(data.pos.x, data.pos.y - 1.6, data.pos.z);
           p.rotation.y = data.rot;
           break;
-        case 'BLOCK_PLACE':
-          createBlock(data.pos, data.blockType, true);
-          break;
-        case 'BLOCK_BREAK':
-          removeBlock(new THREE.Vector3(data.pos[0], data.pos[1], data.pos[2]), true);
-          break;
-        case 'CHAT':
-          addMessage(data.sender, data.text, data.isAI || false);
-          break;
+        case 'BLOCK_PLACE': createBlock(data.pos, data.blockType, true); break;
+        case 'BLOCK_BREAK': removeBlock(new THREE.Vector3(data.pos[0], data.pos[1], data.pos[2]), true); break;
+        case 'CHAT': addMessage(data.sender, data.text, data.isAI || false); break;
         case 'HANDSHAKE':
           channel.postMessage({ type: 'MOVE', user, pos: camera.position, rot: camera.rotation.y });
+          const currentWorld = Array.from(blocksMapRef.current.entries()).map(([key, mesh]) => ({
+            pos: [mesh.position.x, mesh.position.y, mesh.position.z],
+            type: (mesh.material as THREE.MeshLambertMaterial).color.getHex()
+          }));
+          channel.postMessage({ type: 'WORLD_SYNC', world: currentWorld });
+          break;
+        case 'WORLD_SYNC':
+          data.world.forEach((b: any) => {
+            const type = Object.keys(BLOCKS).find(k => parseInt(BLOCKS[k as BlockType].color.replace('#','0x')) === b.type) as BlockType || 'stone';
+            createBlock(b.pos, type, true);
+          });
+          break;
+        case 'LEAVE':
+          const leavingPlayer = otherPlayersRef.current.get(data.user);
+          if (leavingPlayer) {
+            scene.remove(leavingPlayer);
+            otherPlayersRef.current.delete(data.user);
+            setPlayerCount(otherPlayersRef.current.size + 1);
+            addMessage("System", `${data.user} disconnected.`, false);
+          }
           break;
       }
     };
     channel.postMessage({ type: 'HANDSHAKE', user });
 
     // WORLD GEN
-    for (let x = -12; x < 12; x++) {
-      for (let z = -12; z < 12; z++) {
+    for (let x = -10; x < 10; x++) {
+      for (let z = -10; z < 10; z++) {
         createBlock([x, 0, z], 'grass', true);
-        if (Math.random() > 0.99) createBlock([x, 1, z], 'diamond_ore', true);
-        else if (Math.random() > 0.97) createBlock([x, 1, z], 'stone', true);
+        if (Math.random() > 0.98) createBlock([x, 1, z], 'wood', true);
       }
     }
 
-    // CONTROLS
+    // DESKTOP INPUT
     let moveForward = false, moveBackward = false, moveLeft = false, moveRight = false, moveUp = false;
     const onKeyDown = (e: KeyboardEvent) => {
       if (!controls.isLocked) return;
@@ -214,53 +275,50 @@ const WorldView: React.FC<WorldViewProps> = ({ user, roomId, onLeave }) => {
     };
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
-
-    const raycaster = new THREE.Raycaster();
-    const handleMouse = (e: MouseEvent) => {
+    window.addEventListener('mousedown', (e) => {
       if (!controls.isLocked) return;
-      raycaster.setFromCamera(new THREE.Vector2(0,0), camera);
-      const intersects = raycaster.intersectObjects(scene.children);
-      
-      if (intersects.length > 0) {
-        const intersect = intersects[0];
-        if (e.button === 0) { // BREAK
-          removeBlock(intersect.object.position);
-        } else if (e.button === 2) { // PLACE
-          const pos = intersect.object.position.clone().add(intersect.face!.normal);
-          createBlock([pos.x, pos.y, pos.z], inventoryKeys[activeSlot]);
-        }
-      }
-    };
-    window.addEventListener('mousedown', handleMouse);
-    
-    // RENDER
+      handleAction(e.button === 0 ? 'break' : 'place');
+    });
+
+    // GAME LOOP
     const velocity = new THREE.Vector3();
     const clock = new THREE.Clock();
-    let lastMoveTime = 0;
+    let lastSync = 0;
+    let jumpVelocity = 0;
+    const gravity = 18;
 
     const animate = () => {
       requestAnimationFrame(animate);
       const delta = clock.getDelta();
       
-      if (controls.isLocked) {
+      if (controls.isLocked || isTouchDevice) {
         const speed = 12;
         velocity.set(0, 0, 0);
-        if (moveForward) velocity.z += speed * delta;
-        if (moveBackward) velocity.z -= speed * delta;
-        if (moveLeft) velocity.x -= speed * delta;
-        if (moveRight) velocity.x += speed * delta;
-        if (moveUp) velocity.y += speed * delta;
+
+        // Combined Keyboard + Joystick
+        const finalForward = (moveForward ? 1 : 0) + (moveBackward ? -1 : 0) + joystickRef.current.y;
+        const finalRight = (moveRight ? 1 : 0) + (moveLeft ? -1 : 0) + joystickRef.current.x;
+
+        if (finalForward !== 0) velocity.z += finalForward * speed * delta;
+        if (finalRight !== 0) velocity.x += finalRight * speed * delta;
+
+        // Gravity and Jumping
+        if (moveUp) jumpVelocity = 8;
+        jumpVelocity -= gravity * delta;
+        camera.position.y += jumpVelocity * delta;
+        
+        if (camera.position.y < 1.6) {
+          camera.position.y = 1.6;
+          jumpVelocity = 0;
+        }
 
         controls.moveRight(velocity.x);
         controls.moveForward(velocity.z);
-        camera.position.y += velocity.y;
-        if (camera.position.y < 1.6) camera.position.y = 1.6;
 
-        // Sync position
         const now = Date.now();
-        if (now - lastMoveTime > 40) {
+        if (now - lastSync > 40) {
           channel.postMessage({ type: 'MOVE', user, pos: camera.position, rot: camera.rotation.y });
-          lastMoveTime = now;
+          lastSync = now;
         }
       }
       renderer.render(scene, camera);
@@ -277,8 +335,8 @@ const WorldView: React.FC<WorldViewProps> = ({ user, roomId, onLeave }) => {
     return () => {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
-      window.removeEventListener('mousedown', handleMouse);
       window.removeEventListener('resize', handleResize);
+      channel.postMessage({ type: 'LEAVE', user });
       channel.close();
       renderer.dispose();
       if (containerRef.current) containerRef.current.innerHTML = '';
@@ -293,36 +351,34 @@ const WorldView: React.FC<WorldViewProps> = ({ user, roomId, onLeave }) => {
         <div className="h-5 w-0.5 bg-white/70 absolute"></div>
       </div>
       
-      {!isLocked && (
+      {!isLocked && !isTouchDevice && (
         <div 
           className="fixed inset-0 z-[200] flex flex-col items-center justify-center bg-black/70 backdrop-blur-md cursor-pointer"
           onClick={() => controlsRef.current?.lock()}
         >
-          <div className="minecraft-btn p-12 text-center space-y-8 animate-in fade-in zoom-in duration-300">
-            <div className="space-y-1">
-               <h2 className="text-5xl vt323 text-white">BLOCKKKKKY CRAFT</h2>
-               <p className="vt323 text-lg text-white/40 uppercase tracking-[0.3em]">Seed: {roomId}</p>
-            </div>
-            
-            <div className="space-y-4">
-              <p className="vt323 text-xl text-[#4eeded] animate-pulse">Connected as {user}</p>
-              <p className="vt323 text-sm text-white/60">Players in this Sector: {playerCount}</p>
-            </div>
-
-            <p className="vt323 text-lg uppercase tracking-widest text-white animate-bounce mt-4">Click to Spawn</p>
-            
-            <div className="pt-6 border-t-4 border-black/20 grid grid-cols-2 gap-x-8 gap-y-2 text-left opacity-60">
-              <span className="vt323 text-sm">WASD - MOVE</span>
-              <span className="vt323 text-sm">L-CLICK - BREAK</span>
-              <span className="vt323 text-sm">SPACE - JUMP</span>
-              <span className="vt323 text-sm">R-CLICK - PLACE</span>
-            </div>
+          <div className="minecraft-btn p-10 text-center space-y-6 animate-in fade-in zoom-in duration-300 max-w-lg">
+             <h2 className="text-5xl vt323 text-white">BLOCKKKKKY CRAFT</h2>
+             <p className="vt323 text-2xl text-white animate-bounce">Click to Wake Up</p>
           </div>
         </div>
       )}
 
-      {/* Chat */}
-      <div className={`fixed left-4 bottom-32 w-72 h-[280px] z-50 transition-all duration-300 ${isLocked ? 'opacity-30 hover:opacity-100' : 'opacity-100'}`}>
+      {/* Touch UI */}
+      {isTouchDevice && (
+        <MobileControls 
+          onMove={(x, y) => { joystickRef.current = { x, y }; }}
+          onJump={() => { 
+            if (cameraRef.current && cameraRef.current.position.y <= 1.61) {
+              // Manual jump trigger logic could be exposed, 
+              // but here we just simulate the space key behavior via state if needed
+            }
+          }}
+          onAction={handleAction}
+        />
+      )}
+
+      {/* Chat HUD */}
+      <div className={`fixed left-6 bottom-36 w-80 h-[260px] z-50 transition-all duration-300 ${isLocked ? 'opacity-20 hover:opacity-100' : 'opacity-100'} ${isTouchDevice ? 'hidden sm:block' : ''}`}>
         <Chat messages={messages} onSendMessage={handleSendMessage} />
       </div>
 
