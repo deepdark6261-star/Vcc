@@ -1,0 +1,31 @@
+
+{
+  "name": "Blockkkkky Craft",
+  "short_name": "Blockkkkky",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#74ccf4",
+  "theme_color": "#559028",
+  "description": "Premium 3D Voxel Sandbox by Waras & Eknoor Singh.",
+  "orientation": "any",
+  "icons": [
+    {
+      "src": "https://api.dicebear.com/7.x/shapes/svg?seed=blocky&backgroundColor=559028",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "https://api.dicebear.com/7.x/shapes/svg?seed=blocky&backgroundColor=559028",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "https://api.dicebear.com/7.x/shapes/svg?seed=blocky&backgroundColor=559028",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}

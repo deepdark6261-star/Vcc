@@ -1,0 +1,82 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <title>Blockkkkky Craft - Voxel World</title>
+    <meta name="theme-color" content="#559028">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-title" content="Blockkkkky">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <link rel="manifest" href="manifest.json">
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=VT323&family=Space+Grotesk:wght@700&display=swap" rel="stylesheet">
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            background-color: #74ccf4;
+            font-family: 'Space Grotesk', sans-serif;
+            user-select: none;
+            touch-action: none;
+        }
+        canvas {
+            display: block;
+            touch-action: none;
+        }
+        .pixel-border {
+            border: 4px solid #373737;
+            box-shadow: inset -4px -4px 0px rgba(0,0,0,0.2), inset 4px 4px 0px rgba(255,255,255,0.2);
+            background: #c6c6c6;
+        }
+        .minecraft-btn {
+            background: #4e4e4e;
+            border: 4px solid #000;
+            box-shadow: inset -4px -4px 0px #2a2a2a, inset 4px 4px 0px #8b8b8b;
+            color: #fff;
+            font-family: 'VT323', monospace;
+            text-transform: uppercase;
+        }
+        .minecraft-btn:hover {
+            background: #6e6e6e;
+        }
+        .minecraft-btn:active {
+            box-shadow: inset 4px 4px 0px #2a2a2a, inset -4px -4px 0px #8b8b8b;
+        }
+        .hotbar-slot {
+            width: 50px;
+            height: 50px;
+            background: rgba(0,0,0,0.4);
+            border: 4px solid #8b8b8b;
+            transition: all 0.1s;
+        }
+        .hotbar-slot.active {
+            border-color: #fff;
+            transform: scale(1.1);
+            background: rgba(255,255,255,0.2);
+        }
+        .vt323 { font-family: 'VT323', monospace; }
+    </style>
+<script type="importmap">
+{
+  "imports": {
+    "react": "https://esm.sh/react@19.0.0",
+    "react-dom": "https://esm.sh/react-dom@19.0.0",
+    "react-dom/client": "https://esm.sh/react-dom@19.0.0/client",
+    "@google/genai": "https://esm.sh/@google/genai@1.3.0",
+    "three": "https://esm.sh/three@0.160.0",
+    "three/examples/jsm/controls/PointerLockControls": "https://esm.sh/three@0.160.0/examples/jsm/controls/PointerLockControls.js",
+    "react-dom/": "https://esm.sh/react-dom@^19.2.3/",
+    "react/": "https://esm.sh/react@^19.2.3/",
+    "three/": "https://esm.sh/three@^0.182.0/"
+  }
+}
+</script>
+</head>
+<body>
+    <div id="root"></div>
+    <script type="module" src="index.tsx"></script>
+</body>
+</html>
